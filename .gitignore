@@ -1,0 +1,18 @@
+# ESP-IDF 编译输出与自动下载组件（绝不上传）
+/build/
+/managed_components/
+
+# 配置文件（保护个人 Wi-Fi / 服务器地址，保留 sdkconfig.defaults 即可）
+sdkconfig
+sdkconfig.old
+
+# 编辑器与语言服务器缓存
+.vscode/
+.clangd/
+.cache/
+compile_commands.json
+
+# Python / 系统临时文件
+__pycache__/
+*.pyc
+.DS_Store
