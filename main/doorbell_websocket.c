@@ -53,13 +53,16 @@ void doorbell_websocket_init(void)
 {
     esp_websocket_client_config_t websocket_audio_cfg = {
         .uri = CONFIG_WS_AUDIO_URL,
-        .crt_bundle_attach = esp_crt_bundle_attach};
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .reconnect_timeout_ms = 300,
+        .network_timeout_ms = 3000,
+    };
     esp_websocket_client_config_t websocket_image_cfg = {
         .uri = CONFIG_WS_VIDEO_URL,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .buffer_size = 10240,        // 分配 10KB 缓冲区，发 JPEG 大图更稳
+        .reconnect_timeout_ms = 300, // 断线后 0.3 秒自动重连，无需手动点停止再开始
         .network_timeout_ms = 3000,  // 单次发送超过 3 秒判超时重连，防止底层死等
-        .reconnect_timeout_ms = 1000 // 断线后 1 秒自动重连，无需手动点停止再开始
     };
 
     // init audio websockets
@@ -94,8 +97,8 @@ void doorbell_websocket_send_audio(const char *data, int len)
 {
     if (websocket_audio_handle && esp_websocket_client_is_connected(websocket_audio_handle))
     {
-        // 音频超时改短为 150ms，宁可丢包也不积压卡顿
-        esp_websocket_client_send_bin(websocket_audio_handle, data, len, pdMS_TO_TICKS(150));
+        // 音频超时改短为 1000ms，宁可丢包也不积压卡顿
+        esp_websocket_client_send_bin(websocket_audio_handle, data, len, pdMS_TO_TICKS(1000));
     }
 }
 
@@ -103,7 +106,7 @@ void doorbell_websocket_send_image(const char *data, int len)
 {
     if (websocket_video_handle && esp_websocket_client_is_connected(websocket_video_handle))
     {
-        // 视频超时改短为 150ms，保证实时低延迟
-        esp_websocket_client_send_bin(websocket_video_handle, data, len, pdMS_TO_TICKS(150));
+        // 视频超时改短为 3000ms，保证实时低延迟
+        esp_websocket_client_send_bin(websocket_video_handle, data, len, pdMS_TO_TICKS(3000));
     }
 }

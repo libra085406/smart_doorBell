@@ -125,10 +125,11 @@ static void button_register(void *button_handle, void *usr_data)
 
     if (id == 1)
     {
-        // [场景1：门外访客按门铃] 翻转状态指示灯并播放本地门铃提示音
+        // [场景1：门外访客按门铃] 翻转状态指示灯并播放本地门铃提示音，同时向 MQTT 服务器发布“门铃事件”
         ESP_LOGI(TAG, "前面按键短按：访客按门铃");
         doorbell_led_toggle();
         doorbell_codec_play_menling();
+        doorbell_mqtt_publish("teacher/event", "{\"event\":\"ring\"}");
     }
     else if (id == 2)
     {
@@ -154,19 +155,17 @@ static void button_register(void *button_handle, void *usr_data)
  */
 static void media_capture_task(void *arg)
 {
+    uint8_t lcd_skip_cnt = 0;
+
     while (1)
     {
-        // 阻塞等待：只要“本地看屏(BIT0)”或“远程推流(BIT1)”任意一个开启，立即唤醒；
-        // 当两个开关都关闭时，任务在此彻底挂起休眠，CPU 占用率为 0%。
         EventBits_t bits = xEventGroupWaitBits(
             s_state_group,
             BIT_LOCAL_LCD | BIT_REMOTE_VIDEO,
-            pdFALSE,      // 退出时不自动清除标志位（保持持续运行直到外部手动关闭）
-            pdFALSE,      // “或”逻辑：任意一位为 1 即满足唤醒条件
-            portMAX_DELAY // 永久等待，不轮询浪费 CPU
-        );
+            pdFALSE,
+            pdFALSE,
+            portMAX_DELAY);
 
-        // 1. 从 OV2640 摄像头 DMA 缓冲区获取一帧原始 JPEG 数据
         camera_fb_t *fb = doorbell_camera_capture();
         if (!fb)
         {
@@ -174,20 +173,24 @@ static void media_capture_task(void *arg)
             continue;
         }
 
-        // 2. 如果开启了远程视频推流：将 JPEG 拷贝至外部 PSRAM 并通过队列交给 Core 0 发送
+        // 过滤缺少 JPEG 结束标记 (0xFF 0xD9) 的残缺帧，防止解码花屏或网页闪烁
+        if (fb->len < 2 || fb->buf[fb->len - 2] != 0xFF || fb->buf[fb->len - 1] != 0xD9)
+        {
+            doorbell_camera_fb_return(fb);
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
+        // 1. 远程推流开启时，每帧都拷贝到 PSRAM 队列发往网页
         if (bits & BIT_REMOTE_VIDEO)
         {
-            // 检查队列是否有空位（队列深度为 2）。若已满说明网络发送来不及，直接丢弃当前帧以保证画面低延迟
             if (uxQueueSpacesAvailable(s_video_tx_queue) > 0)
             {
-                // 从 8MB 外部 PSRAM 申请内存存放图像副本（不占用宝贵的芯片内部 SRAM）
                 uint8_t *psram_copy = heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM);
                 if (psram_copy)
                 {
                     memcpy(psram_copy, fb->buf, fb->len);
                     jpeg_packet_t pkt = {.buf = psram_copy, .len = fb->len};
-
-                    // 非阻塞入队（等待时间为 0），若意外入队失败则立即释放刚申请的 PSRAM 防止内存泄漏
                     if (xQueueSend(s_video_tx_queue, &pkt, 0) != pdTRUE)
                     {
                         free(psram_copy);
@@ -196,21 +199,42 @@ static void media_capture_task(void *arg)
             }
         }
 
-        // 3. 如果开启了本地猫眼预览：将 JPEG 软解码为 RGB565 格式并刷新到门内 LCD 屏幕
+        // 2. 判断本轮是否需要刷新本地 LCD（双开时每 4 帧刷 1 次，单开本地时每帧都刷）
+        bool need_draw_lcd = false;
+        uint8_t *rgb = NULL;
         if (bits & BIT_LOCAL_LCD)
         {
-            uint8_t *rgb = doorbell_common_jpeg2rgb565(fb->buf, fb->len, NULL);
-            if (rgb)
+            if (bits & BIT_REMOTE_VIDEO)
             {
-                doorbell_lcd_image_show(rgb);
+                if (++lcd_skip_cnt >= 4)
+                {
+                    lcd_skip_cnt = 0;
+                    need_draw_lcd = true;
+                }
+            }
+            else
+            {
+                lcd_skip_cnt = 0;
+                need_draw_lcd = true;
+            }
+
+            if (need_draw_lcd)
+            {
+                rgb = doorbell_common_jpeg2rgb565(fb->buf, fb->len, NULL);
             }
         }
 
-        // 4. 立刻归还摄像头硬件帧缓冲区，供下一帧图像采集复用
+        // 3. 提前归还摄像头 DMA 帧缓冲，使后续 SPI 刷屏与下一帧采图并行
         doorbell_camera_fb_return(fb);
 
-        // 适当让出 CPU（约 15ms，控制采集帧率在 30~50 FPS 之间，避免饿死同核低优先级任务）
-        vTaskDelay(pdMS_TO_TICKS(15));
+        // 4. 推送 RGB565 到本地屏幕
+        if (need_draw_lcd && rgb)
+        {
+            doorbell_lcd_image_show(rgb);
+        }
+
+        // 5. 动态调节周期：刚刷过屏则少等，未刷屏则维持 ~25~30 FPS 恒定节拍，避免突发性拥塞
+        vTaskDelay(pdMS_TO_TICKS(need_draw_lcd ? 5 : 30));
     }
 }
 
