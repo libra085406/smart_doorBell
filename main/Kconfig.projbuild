@@ -4,7 +4,7 @@ menu "Smart Doorbell Server Configuration"
     # 配置项 1：MQTT 服务器连接地址（编译后在 C 代码中生成宏 CONFIG_BROKER_URL）
     config BROKER_URL
         string "MQTT Broker URL"                        # 数据类型为字符串，引号内为 menuconfig 中显示的选项名称
-        default "mqtt://10.55.211.202:1883"            # 默认值（当前 10. 网段 Debian 主机 IP 与 TCP 端口；接回主路由后可改为 mqtt://192.168.10.168:1883）
+        default "mqtt://10.55.211.202:1883"             # 默认值（当前 10. 网段 Debian 主机 IP 与 TCP 端口；接回主路由后可改为 mqtt://192.168.10.168:1883）
         help                                            # 在 menuconfig 中按 '?' 键时显示的帮助说明
             URL of the MQTT broker to connect to (e.g., mqtt://192.168.10.168:1883).
 
@@ -18,14 +18,14 @@ menu "Smart Doorbell Server Configuration"
     # 配置项 3：双向音频流 WebSocket 地址（生成宏 CONFIG_WS_AUDIO_URL）
     config WS_AUDIO_URL
         string "Audio WebSocket Server URL"             # 菜单显示名称
-        default "ws://10.55.211.202:8000/ws/esp_audio" # 默认音频通道地址（已修正，对应 FastAPI 后端的 /ws/esp_audio 路由）
+        default "ws://10.55.211.202:8000/ws/esp_audio"  # 默认音频通道地址（已修正，对应 FastAPI 后端的 /ws/esp_audio 路由）
         help
             WebSocket URL for bidirectional audio streaming.
 
     # 配置项 4：视频图像流 WebSocket 地址（生成宏 CONFIG_WS_VIDEO_URL）
     config WS_VIDEO_URL
         string "Video WebSocket Server URL"             # 菜单显示名称
-        default "ws://10.55.211.202:8000/ws/esp_image" # 默认视频通道地址（已修正，对应 FastAPI 后端的 /ws/esp_image 路由）
+        default "ws://10.55.211.202:8000/ws/esp_image"  # 默认视频通道地址（已修正，对应 FastAPI 后端的 /ws/esp_image 路由）
         help
             WebSocket URL for JPEG video frame streaming.
 

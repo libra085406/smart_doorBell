@@ -1,67 +1,60 @@
 #include "doorbell_led.h"
 
-#include <stdio.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "led_strip.h"
-#include "esp_log.h"
-#include "esp_err.h"
-
-// Set to 1 to use DMA for driving the LED strip, 0 otherwise
-// Please note the RMT DMA feature is only available on chips e.g. ESP32-S3/P4
+// 是否启用 DMA 驱动 LED 灯带（1：启用，0：禁用；注：RMT DMA 功能仅 ESP32-S3/P4 等芯片支持）
 #define LED_STRIP_USE_DMA 0
 
 #if LED_STRIP_USE_DMA
-// Numbers of the LED in the strip
-#define LED_STRIP_LED_COUNT 256
-#define LED_STRIP_MEMORY_BLOCK_WORDS 1024 // this determines the DMA block size
+#define LED_STRIP_LED_COUNT 256           // DMA 模式下支持的灯珠数量
+#define LED_STRIP_MEMORY_BLOCK_WORDS 1024 // RMT DMA 内存块大小（单位：字）
 #else
-// Numbers of the LED in the strip
-#define LED_STRIP_LED_COUNT 2
-#define LED_STRIP_MEMORY_BLOCK_WORDS 0 // let the driver choose a proper memory block size automatically
-#endif                                 // LED_STRIP_USE_DMA
+#define LED_STRIP_LED_COUNT 2          // 开发板载 WS2812 灯珠数量（共 2 颗）
+#define LED_STRIP_MEMORY_BLOCK_WORDS 0 // 设为 0 由驱动自动分配合适的内存块大小
+#endif
 
-// GPIO assignment
+// WS2812 灯带控制引脚定义
 #define LED_STRIP_GPIO_PIN 46
 
-// 10MHz resolution, 1 tick = 0.1us (led strip needs a high resolution)
+// RMT 定时器分辨率设为 10MHz（1 tick = 0.1us，满足 WS2812 单总线高精度时序要求）
 #define LED_STRIP_RMT_RES_HZ (10 * 1000 * 1000)
 
 static const char *TAG = "doorbell_led";
-led_strip_handle_t led_strip_handle; // LED Strip object handle
-static uint8_t led_on_off_flag = 0;  // 0: off, 1: on
+
+led_strip_handle_t led_strip_handle; // LED 灯带设备句柄
+static uint8_t led_on_off_flag = 0;  // 当前灯带开关状态标志（0：熄灭，1：点亮）
 
 void doorbell_led_init(void)
 {
-    // LED strip general initialization, according to your led board design
+    // 1. 配置灯带基础硬件参数
     led_strip_config_t strip_config = {
-        .strip_gpio_num = LED_STRIP_GPIO_PIN,                        // The GPIO that connected to the LED strip's data line
-        .max_leds = LED_STRIP_LED_COUNT,                             // The number of LEDs in the strip,
-        .led_model = LED_MODEL_WS2812,                               // LED strip model
-        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB, // The color order of the strip: GRB
+        .strip_gpio_num = LED_STRIP_GPIO_PIN,                        // 灯带数据线连接的 GPIO 引脚
+        .max_leds = LED_STRIP_LED_COUNT,                             // 灯珠总数
+        .led_model = LED_MODEL_WS2812,                               // 灯珠型号为 WS2812
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB, // 色彩分量排列顺序为 GRB
         .flags = {
-            .invert_out = false, // don't invert the output signal
-        }};
+            .invert_out = false, // 不反转输出信号电平
+        },
+    };
 
-    // LED strip backend configuration: RMT
+    // 2. 配置 RMT 驱动后端参数
     led_strip_rmt_config_t rmt_config = {
-        .clk_src = RMT_CLK_SRC_DEFAULT,                    // different clock source can lead to different power consumption
-        .resolution_hz = LED_STRIP_RMT_RES_HZ,             // RMT counter clock frequency
-        .mem_block_symbols = LED_STRIP_MEMORY_BLOCK_WORDS, // the memory block size used by the RMT channel
+        .clk_src = RMT_CLK_SRC_DEFAULT,                    // 使用默认时钟源
+        .resolution_hz = LED_STRIP_RMT_RES_HZ,             // RMT 计数器时钟频率 (10MHz)
+        .mem_block_symbols = LED_STRIP_MEMORY_BLOCK_WORDS, // RMT 通道占用的内存块大小
         .flags = {
-            .with_dma = LED_STRIP_USE_DMA, // Using DMA can improve performance when driving more LEDs
-        }};
+            .with_dma = LED_STRIP_USE_DMA, // 是否开启 DMA（驱动大量灯珠时可提升性能）
+        },
+    };
 
-    // LED Strip object handle
+    // 3. 创建并注册 RMT 灯带设备实例
     ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip_handle));
-    ESP_LOGI(TAG, "Created LED strip object with RMT backend");
+    ESP_LOGI(TAG, "基于 RMT 后端的 LED 灯带对象创建成功");
 }
 
 void doorbell_led_on(void)
 {
     ESP_ERROR_CHECK(led_strip_set_pixel(led_strip_handle, 0, 255, 255, 255));
     ESP_ERROR_CHECK(led_strip_set_pixel(led_strip_handle, 1, 255, 255, 255));
-    led_strip_refresh(led_strip_handle);
+    led_strip_refresh(led_strip_handle); // 刷新数据到灯珠使其生效
     led_on_off_flag = 1;
 }
 
