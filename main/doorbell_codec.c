@@ -81,7 +81,7 @@ void doorbell_codec_init()
     codec_dev_handle = esp_codec_dev_new(&dev_cfg);
     // 以下代码展示如何播放音频
     esp_codec_dev_set_out_vol(codec_dev_handle, 20.0);
-    esp_codec_dev_set_in_gain(codec_dev_handle, 10.0);
+    esp_codec_dev_set_in_gain(codec_dev_handle, 20.0);
     esp_codec_dev_sample_info_t fs = {
         .sample_rate = 16000,
         .channel = 1,

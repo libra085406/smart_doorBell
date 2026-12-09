@@ -9,6 +9,9 @@
 #define BIT_REMOTE_MIC BIT2   // [人在外场景] ESP32 麦克风 -> 网页端声音上传开关（由 MQTT 指令控制）
 #define BIT_REMOTE_SPK BIT3   // [人在外场景] 网页端声音 -> ESP32 喇叭播放开关（由 MQTT 指令控制）
 
+// 16kHz * 2字节 * 0.1s = 3200 字节（每 100ms 发一包，降低 Wi-Fi 并发压力）
+#define AUDIO_PCM_CHUNK_SIZE 3200
+
 // 远程业务位掩码：只要 BIT1/BIT2/BIT3 中任意一位为 1，就代表远程有媒体交互需求，必须维持 WebSocket 连接
 #define REMOTE_ALL_MASK (BIT_REMOTE_VIDEO | BIT_REMOTE_MIC | BIT_REMOTE_SPK)
 
@@ -266,8 +269,8 @@ static void net_video_tx_task(void *arg)
  */
 static void net_audio_tx_task(void *arg)
 {
-    // 在内部高速 SRAM（支持 DMA）中分配 1024 字节 PCM 录音缓冲区
-    uint8_t *pcm_buf = heap_caps_malloc(1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // 在内部高速 SRAM 中分配 PCM 录音缓冲区
+    uint8_t *pcm_buf = heap_caps_malloc(AUDIO_PCM_CHUNK_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!pcm_buf)
     {
         ESP_LOGE(TAG, "音频发送缓冲区分配失败，任务退出");
@@ -277,17 +280,14 @@ static void net_audio_tx_task(void *arg)
 
     while (1)
     {
-        // 阻塞等待：仅当网页端开启“接听来访者声音(BIT_REMOTE_MIC)”时才唤醒录音，平时零功耗休眠
+        // 阻塞等待：仅当网页端开启“接听来访者声音(BIT_REMOTE_MIC)”时才唤醒录音
         xEventGroupWaitBits(s_state_group, BIT_REMOTE_MIC, pdFALSE, pdFALSE, portMAX_DELAY);
 
-        // 从 ES8311 编解码器读取 1024 字节单声道 16kHz 16bit PCM 音频数据
-        doorbell_codec_read(pcm_buf, 1024);
+        // I2S DMA 阻塞读取 100ms 音频数据（读取期间会自动让出 CPU 给同核网络任务）
+        doorbell_codec_read(pcm_buf, AUDIO_PCM_CHUNK_SIZE);
 
         // 通过 WebSocket 音频通道推送至服务器
-        doorbell_websocket_send_audio((const char *)pcm_buf, 1024);
-
-        // 短暂延时 1ms，让出 CPU 给同核的 Wi-Fi/MQTT 任务处理网络收发
-        vTaskDelay(pdMS_TO_TICKS(1));
+        doorbell_websocket_send_audio((const char *)pcm_buf, AUDIO_PCM_CHUNK_SIZE);
     }
 }
 
